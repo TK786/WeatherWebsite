@@ -10,6 +10,7 @@
   const modeKey = 'mode';
   const apiBase = 'https://api.openweathermap.org';
   const UI = { CELSIUS: 'metric', FAHRENHEIT: 'imperial' };
+  const DAILY_FORECAST_DAYS = 10;
 
   const supportedLangs = [
     { code: 'en', name: 'English' },
@@ -60,7 +61,25 @@
   function fmtWind(val) { if (!val && val !== 0) return 'N/A'; return displayUnit === UI.CELSIUS ? `${val.toFixed(1)} m/s` : `${mpsToMph(val).toFixed(1)} mph`; }
   function fmtTime(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   function getIconUrl(icon) { return `https://openweathermap.org/img/wn/${icon}@2x.png`; }
-  async function fetchJSON(url) { const res = await fetch(url); if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); }
+  async function fetchJSON(url, timeoutMs = 10000) {
+    const controller = timeoutMs > 0 ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : {});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (error) {
+      if (controller && error.name === 'AbortError') {
+        throw new Error(`Request timed out after ${timeoutMs / 1000} seconds`);
+      }
+      throw error;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }
   function saveGeoCache() { try { localStorage.setItem(geoCacheKey, JSON.stringify(geoCache)); } catch (e) { } }
 
   // ------------ AQI LABELS ------------
@@ -124,23 +143,34 @@
   });
 
   // ------------ WEATHER FETCH ------------
-  function oneCallURL(endpoint, lat, lon) {
+  function oneCallURL(
+    endpoint,
+    lat,
+    lon,
+    count,
+    start,
+    includeLang = true,
+    appidLast = false
+  ) {
     const params = new URLSearchParams({
       lat: String(lat),
       lon: String(lon),
-      appid: apiKey,
-      units: 'metric',
-      lang
+      units: 'metric'
     });
+    if (!appidLast) params.set('appid', apiKey);
+    if (includeLang) params.set('lang', lang);
+    if (count) params.set('cnt', String(count));
+    if (start) params.set('start', String(start));
+    if (appidLast) params.set('appid', apiKey);
     return `${apiBase}/data/4.0/onecall/${endpoint}?${params}`;
   }
 
-  async function fetchTimeline(url, count) {
+  async function fetchTimeline(url, count, timeoutMs = 10000) {
     const records = [];
     let nextURL = url;
 
     while (nextURL && records.length < count) {
-        const page = await fetchJSON(nextURL);
+        const page = await fetchJSON(nextURL, timeoutMs);
         records.push(...page.data);
 
         if (page.next) {
@@ -155,24 +185,64 @@
     return records.slice(0, count);
 }
 
-  async function fetchWeather(lat, lon) {
+  function isRetryableWeatherError(error) {
+    return /HTTP (408|429|5\d\d)|Request timed out/.test(error.message || '');
+  }
+
+  async function fetchTimelineWithRetry(url, count, attempts = 2, timeoutMs = 10000) {
+    let lastError;
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await fetchTimeline(url, count, timeoutMs);
+      } catch (error) {
+        lastError = error;
+        if (attempt === attempts || !isRetryableWeatherError(error)) throw error;
+        await new Promise(resolve => setTimeout(resolve, attempt * 500));
+      }
+    }
+
+    throw lastError;
+  }
+
+  async function fetchWeather(lat, lon, onCurrent) {
+    const now = new Date();
+    const startOfUtcDay = Math.floor(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000
+    );
     const currentURL = oneCallURL('current', lat, lon);
     const hourlyURL = oneCallURL('timeline/1h', lat, lon);
-    const dailyURL = oneCallURL('timeline/1day', lat, lon);
+    const dailyURL = oneCallURL(
+      'timeline/1day',
+      lat,
+      lon,
+      DAILY_FORECAST_DAYS,
+      startOfUtcDay,
+      false,
+      true
+    );
     const aqiURL = `${apiBase}/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${apiKey}`;
 
-    const [currentResult, hourlyResult, dailyResult, aqiResult] = await Promise.allSettled([
-      fetchJSON(currentURL),
-      fetchTimeline(hourlyURL, 25),
-      fetchTimeline(dailyURL, 10),
-      fetchJSON(aqiURL)
-    ]);
+    const currentPromise = fetchJSON(currentURL);
+    const hourlyPromise = fetchTimeline(hourlyURL, 25);
+    const dailyPromise = fetchTimelineWithRetry(
+      dailyURL,
+      DAILY_FORECAST_DAYS,
+      2,
+      0
+    );
+    const aqiPromise = fetchJSON(aqiURL);
 
-    if (currentResult.status === 'rejected') throw currentResult.reason;
-
-    const currentResponse = currentResult.value;
+    const currentResponse = await currentPromise;
     const current = currentResponse.data[0];
     if (!current) throw new Error('One Call API 4.0 returned no current weather data');
+    if (onCurrent) onCurrent(current);
+
+    const [hourlyResult, dailyResult, aqiResult] = await Promise.allSettled([
+      hourlyPromise,
+      dailyPromise,
+      aqiPromise
+    ]);
 
     const hourly = hourlyResult.status === 'fulfilled' ? hourlyResult.value : [];
     const daily = dailyResult.status === 'fulfilled' ? dailyResult.value : [];
@@ -183,6 +253,10 @@
       ['Air quality', aqiResult]
     ].filter(([, result]) => result.status === 'rejected')
       .map(([label, result]) => `${label}: ${result.reason.message}`);
+
+    if (dailyResult.status === 'fulfilled' && !daily.length) {
+      errors.push('Daily forecast: One Call API 4.0 returned no daily records');
+    }
 
     const alertIds = [...new Set(current.alerts || [])];
     const alerts = await Promise.all(alertIds.map(async id => {
@@ -240,7 +314,7 @@
 
   async function renderForecasts(weather) {
     const hourlyNext24 = weather.hourly.slice(1, 25);
-    const dailyNext10 = weather.daily.slice(0, 10);
+    const dailyNext10 = weather.daily.slice(0, DAILY_FORECAST_DAYS);
 
     el.hourlyForecast.empty();
     if (hourlyNext24.length) {
@@ -274,7 +348,9 @@
     const hourlyLabels = hourlyNext24.map(h => new Date(h.dt * 1000).getHours());
     const hourlyTemps = hourlyNext24.map(h => displayUnit === UI.CELSIUS ? h.temp : cToF(h.temp));
     const dailyLabels = dailyNext10.map(d => new Date(d.dt * 1000).toLocaleDateString([], { weekday: 'short' }));
-    const dailyTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.day : cToF(d.temp.day));
+    const dailyMinTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.min : cToF(d.temp.min));
+    const dailyDayTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.day : cToF(d.temp.day));
+    const dailyMaxTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.max : cToF(d.temp.max));
 
     if (hourlyChart) hourlyChart.destroy();
     hourlyChart = hourlyTemps.length ? new Chart(document.getElementById('hourlyChart').getContext('2d'), {
@@ -284,10 +360,17 @@
     }) : null;
 
     if (dailyChart) dailyChart.destroy();
-    dailyChart = dailyTemps.length ? new Chart(document.getElementById('dailyChart').getContext('2d'), {
-      type: 'bar',
-      data: { labels: dailyLabels, datasets: [{ label: `Temp`, data: dailyTemps, backgroundColor: 'rgba(54,162,235,0.5)', borderColor: '#36A2EB', borderWidth: 1 }] },
-      options: { responsive: true, plugins: { legend: { display: false } } }
+    dailyChart = dailyDayTemps.length ? new Chart(document.getElementById('dailyChart').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: dailyLabels,
+        datasets: [
+          { label: 'Min', data: dailyMinTemps, borderColor: '#36A2EB', backgroundColor: 'rgba(54,162,235,0.1)', tension: 0.2 },
+          { label: 'Day', data: dailyDayTemps, borderColor: '#ff7043', backgroundColor: 'rgba(255,112,67,0.1)', tension: 0.2 },
+          { label: 'Max', data: dailyMaxTemps, borderColor: '#ffca28', backgroundColor: 'rgba(255,202,40,0.1)', tension: 0.2 }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { display: true } } }
     }) : null;
   }
 
@@ -346,7 +429,9 @@
     currentLat = lat;
     currentLon = lon;
     try {
-      serverData = await fetchWeather(lat, lon);
+      serverData = await fetchWeather(lat, lon, current => {
+        renderMain(current, null);
+      });
       renderMain(serverData.weather.current, serverData.aqi);
       if (serverData.weather.alerts && serverData.weather.alerts.length) renderAlerts(serverData.weather.alerts);
       await renderForecasts(serverData.weather);

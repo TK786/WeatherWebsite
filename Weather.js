@@ -347,6 +347,12 @@
 
     const hourlyLabels = hourlyNext24.map(h => new Date(h.dt * 1000).getHours());
     const hourlyTemps = hourlyNext24.map(h => displayUnit === UI.CELSIUS ? h.temp : cToF(h.temp));
+    const hourlyFeelsLikeTemps = hourlyNext24.map(h =>
+      displayUnit === UI.CELSIUS ? h.feels_like : cToF(h.feels_like)
+    );
+    const hourlyDewPointTemps = hourlyNext24.map(h =>
+      displayUnit === UI.CELSIUS ? h.dew_point : cToF(h.dew_point)
+    );
     const dailyLabels = dailyNext10.map(d => new Date(d.dt * 1000).toLocaleDateString([], { weekday: 'short' }));
     const dailyMinTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.min : cToF(d.temp.min));
     const dailyDayTemps = dailyNext10.map(d => displayUnit === UI.CELSIUS ? d.temp.day : cToF(d.temp.day));
@@ -355,8 +361,15 @@
     if (hourlyChart) hourlyChart.destroy();
     hourlyChart = hourlyTemps.length ? new Chart(document.getElementById('hourlyChart').getContext('2d'), {
       type: 'line',
-      data: { labels: hourlyLabels, datasets: [{ label: `Temp`, data: hourlyTemps, borderColor: '#ff7043', backgroundColor: 'rgba(255,112,67,0.2)', fill: true }] },
-      options: { responsive: true, plugins: { legend: { display: false } } }
+      data: {
+        labels: hourlyLabels,
+        datasets: [
+          { label: 'Temperature', data: hourlyTemps, borderColor: '#ff7043', backgroundColor: 'rgba(255,112,67,0.1)', tension: 0.2 },
+          { label: 'Feels Like', data: hourlyFeelsLikeTemps, borderColor: '#36A2EB', backgroundColor: 'rgba(54,162,235,0.1)', tension: 0.2 },
+          { label: 'Dew Point', data: hourlyDewPointTemps, borderColor: '#9C27B0', backgroundColor: 'rgba(156,39,176,0.1)', tension: 0.2 }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { display: true } } }
     }) : null;
 
     if (dailyChart) dailyChart.destroy();

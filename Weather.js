@@ -210,6 +210,7 @@
     const startOfUtcDay = Math.floor(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000
     );
+    const startOfTomorrowUtc = startOfUtcDay + (24 * 60 * 60);
     const currentURL = oneCallURL('current', lat, lon);
     const hourlyURL = oneCallURL('timeline/1h', lat, lon);
     const dailyURL = oneCallURL(
@@ -217,7 +218,7 @@
       lat,
       lon,
       DAILY_FORECAST_DAYS,
-      startOfUtcDay,
+      startOfTomorrowUtc,
       false,
       true
     );

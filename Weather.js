@@ -205,7 +205,7 @@
     throw lastError;
   }
 
-  async function fetchWeather(lat, lon, onCurrent) {
+  async function fetchWeather(lat, lon, onCurrent, onAQI) {
     const now = new Date();
     const startOfUtcDay = Math.floor(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000
@@ -232,6 +232,14 @@
       0
     );
     const aqiPromise = fetchJSON(aqiURL);
+
+    if (onAQI) {
+      aqiPromise
+        .then(aqi => onAQI(aqi))
+        .catch(error => {
+          console.error('Could not load air quality immediately:', error);
+        });
+    }
 
     const currentResponse = await currentPromise;
     const current = currentResponse.data[0];
@@ -442,9 +450,21 @@
     currentLat = lat;
     currentLon = lon;
     try {
-      serverData = await fetchWeather(lat, lon, current => {
-        renderMain(current, null);
-      });
+      let currentWeather = null;
+      let latestAQI = null;
+
+      serverData = await fetchWeather(
+        lat,
+        lon,
+        current => {
+          currentWeather = current;
+          renderMain(current, latestAQI);
+        },
+        aqi => {
+          latestAQI = aqi;
+          if (currentWeather) renderMain(currentWeather, latestAQI);
+        }
+      );
       renderMain(serverData.weather.current, serverData.aqi);
       if (serverData.weather.alerts && serverData.weather.alerts.length) renderAlerts(serverData.weather.alerts);
       await renderForecasts(serverData.weather);

@@ -23,7 +23,17 @@
     { code: 'ar', name: 'العربية' },
     { code: 'ja', name: '日本語' },
     { code: 'pt', name: 'Português' },
-    { code: 'tr', name: 'Türkçe' }
+    { code: 'tr', name: 'Türkçe' },
+    { code: 'nl', name: 'Nederlands' },
+    { code: 'hi', name: 'हिन्दी' },
+    { code: 'id', name: 'Bahasa Indonesia' },
+    { code: 'pl', name: 'Polski' },
+    { code: 'el', name: 'Ελληνικά' },
+    { code: 'he', name: 'עברית' },
+    { code: 'th', name: 'ไทย' },
+    { code: 'vi', name: 'Tiếng Việt' },
+    { code: 'kr', name: '한국어' },
+    { code: 'se', name: 'Svenska' }
   ];
 
   // ------------ STATE ------------
@@ -112,6 +122,10 @@
   el.modeToggleBtn.on('click', () => { mode = mode === 'light' ? 'dark' : 'light'; applyMode(mode); });
 
   // ------------ LANGUAGE PICKER ------------
+  el.langInput.empty();
+  supportedLangs.forEach(({ code, name }) => {
+    el.langInput.append($('<option>', { value: code, text: name }));
+  });
   function applyLanguage() { el.langInput.val(lang); localStorage.setItem(langKey, lang); }
   applyLanguage();
   el.langInput.on('change', () => { lang = el.langInput.val(); applyLanguage(); if(currentLat && currentLon) updateWeather(currentLat, currentLon); });
@@ -527,7 +541,13 @@
     recognition.maxAlternatives = 1;
     recognition.continuous = false;
 
-    const speechLangMap = { en: "en-US", fr: "fr-FR", es: "es-ES", de: "de-DE", it: "it-IT", ru: "ru-RU", zh_cn: "zh-CN", ar: "ar-SA", ja: "ja-JP", pt: "pt-PT", tr: "tr-TR" };
+    const speechLangMap = {
+      en: "en-US", fr: "fr-FR", es: "es-ES", de: "de-DE", it: "it-IT",
+      ru: "ru-RU", zh_cn: "zh-CN", ar: "ar-SA", ja: "ja-JP", pt: "pt-PT",
+      tr: "tr-TR", nl: "nl-NL", hi: "hi-IN", id: "id-ID", pl: "pl-PL",
+      el: "el-GR", he: "he-IL", th: "th-TH", vi: "vi-VN", kr: "ko-KR",
+      se: "sv-SE"
+    };
     function updateRecognitionLang() { recognition.lang = speechLangMap[lang] || "en-US"; }
     updateRecognitionLang();
     el.langInput.on("change", () => { lang = el.langInput.val(); updateRecognitionLang(); });

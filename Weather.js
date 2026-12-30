@@ -69,6 +69,25 @@
   function mpsToMph(ms) { return (ms * 2.2369362920544); }
   function fmtTemp(val) { if (!val && val !== 0) return 'N/A'; return displayUnit === UI.CELSIUS ? `${Math.round(val)}°C` : `${Math.round(cToF(val))}°F`; }
   function fmtWind(val) { if (!val && val !== 0) return 'N/A'; return displayUnit === UI.CELSIUS ? `${val.toFixed(1)} m/s` : `${mpsToMph(val).toFixed(1)} mph`; }
+  function fmtPrecipitationProbability(value) {
+    return Number.isFinite(value) ? `${Math.round(value * 100)}%` : 'N/A';
+  }
+  function getPrecipitationValue(value) {
+    if (Number.isFinite(value)) return { amount: value, unit: 'mm' };
+    if (Number.isFinite(value?.['1h'])) return { amount: value['1h'], unit: 'mm/h' };
+    return null;
+  }
+  function formatPrecipitation(record) {
+    const precipitation = getPrecipitationValue(record.precipitation);
+    if (precipitation) return `Precipitation: ${precipitation.amount.toFixed(1)} ${precipitation.unit}`;
+
+    const rain = getPrecipitationValue(record.rain);
+    const snow = getPrecipitationValue(record.snow);
+    const details = [];
+    if (rain) details.push(`Rain: ${rain.amount.toFixed(1)} ${rain.unit}`);
+    if (snow) details.push(`Snow: ${snow.amount.toFixed(1)} ${snow.unit}`);
+    return details.length ? details.join(' / ') : null;
+  }
   function fmtTime(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   function getIconUrl(icon) { return `https://openweathermap.org/img/wn/${icon}@2x.png`; }
   async function fetchJSON(url, timeoutMs = 10000) {
@@ -315,6 +334,7 @@
         <p>Visibility: ${current.visibility ? (current.visibility/1000).toFixed(1)+' km' : 'N/A'}</p>
         <p>UV Index: ${current.uvi?.toFixed(1) || 'N/A'}</p>
         <p>Dew point: ${fmtTemp(current.dew_point)}</p>
+        <p>Current precipitation: ${formatPrecipitation(current) || 'None'}</p>
         <p>Air Quality:
           <span class="aqi-badge ${aqiInfo.color}">${aqiInfo.label} (${aqiValue ?? "N/A"})</span>
         </p>
@@ -344,7 +364,8 @@
         el.hourlyForecast.append(createForecastCard({
         title: new Date(h.dt * 1000).toLocaleTimeString([], { hour: '2-digit' }),
         icon: h.weather[0].icon,
-        temp: fmtTemp(h.temp)
+        temp: fmtTemp(h.temp),
+        extra: `Precipitation chance: ${fmtPrecipitationProbability(h.pop)}<br>${formatPrecipitation(h) || (h.pop === 0 ? 'Amount: 0 mm' : 'Amount: N/A')}`
         }))
       );
     } else {
@@ -358,7 +379,7 @@
         title: new Date(d.dt * 1000).toLocaleDateString([], { weekday: 'short' }),
         icon: d.weather[0].icon,
         temp: fmtTemp(d.temp.day),
-        extra: `Min: ${fmtTemp(d.temp.min)} / Max: ${fmtTemp(d.temp.max)}`
+        extra: `Min: ${fmtTemp(d.temp.min)} / Max: ${fmtTemp(d.temp.max)}<br>Precipitation chance: ${fmtPrecipitationProbability(d.pop)}<br>${formatPrecipitation(d) || (d.pop === 0 ? 'Amount: 0 mm' : 'Amount: N/A')}`
         }))
       );
     } else {
@@ -571,5 +592,4 @@
   window.WeatherApp = { updateWeather };
   function fetchWeatherData() { if(currentLat && currentLon) updateWeather(currentLat, currentLon); }
   setInterval(fetchWeatherData, 600000);
-
-})();
+  })();
